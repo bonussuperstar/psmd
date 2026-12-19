@@ -1,0 +1,46 @@
+# Build outputs (compiled automatically by ui/ModuleLoader.ps1)
+bin/
+obj/
+dist/
+*.dll
+*.pdb
+*.exe
+*.sha256
+
+# ROMs (never commit copyrighted game files)
+roms/
+/rom.md
+/old_rom.md
+*.bin
+*.gen
+*.smd
+*.sg
+*.zip
+*.7z
+*.rar
+
+# Saves & states
+*.srm
+*.sav
+*.state
+*.gs*
+
+# Local emulator configuration (contains local paths / recent ROMs)
+config.json
+
+# Logs, caches, temp & root-level debug dumps
+*.log
+*.tmp
+*.bak
+*.dmp
+/*.png
+
+# Windows / macOS / IDE metadata
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store
+.vs/
+.vscode/
+*.user
+*.suo
