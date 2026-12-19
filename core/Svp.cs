@@ -1,7 +1,31 @@
 using System;
+using System.Collections.Generic;
 
 namespace Psmd.Core
 {
+    public class SvpSnapshot
+    {
+        public bool Active;
+        public uint Pc;
+        public uint LastPcWord;
+        public ushort LastOp;
+        public uint EmuStatus;
+        public uint[] Gr;
+        public byte[] Ptr;
+        public ushort[] Stack;
+        public uint[] PmacRead;
+        public uint[] PmacWrite;
+        public ushort Sync30FE02;
+        public ushort Sync30FE06;
+        public ushort Sync30FE08;
+        public int CyclesLastFrame;
+        public int UnhandledOpCount;
+        public ushort LastUnhandledOp;
+        public int UnhandledPmModeCount;
+        public ushort LastUnhandledPmMode;
+        public int UnhandledModCount;
+        public int UnhandledCondCount;
+    }
     /*
      * Sega Virtua Processor (SVP / Samsung SSP1601 DSP) implementation.
      * Based on the documented SSP1601 & SVP memory controller behavior by
@@ -61,6 +85,8 @@ namespace Psmd.Core
 
         private ushort _lastOp = 0;
         private uint _lastPcWord = 0;
+        private int _cyclesThisFrame = 0;
+        public int CyclesLastFrame = 0;
         public int UnhandledOpCount = 0;
         public ushort LastUnhandledOp = 0;
         public int UnhandledPmModeCount = 0;
@@ -102,6 +128,309 @@ namespace Psmd.Core
             SetGrH(SSP_ST, 0);
             _lastOp = 0;
             _lastPcWord = 0;
+            _cyclesThisFrame = 0;
+            CyclesLastFrame = 0;
+        }
+
+        public void EndFrame()
+        {
+            CyclesLastFrame = _cyclesThisFrame;
+            _cyclesThisFrame = 0;
+        }
+
+        public void ResetDiagnostics()
+        {
+            UnhandledOpCount = 0;
+            LastUnhandledOp = 0;
+            UnhandledPmModeCount = 0;
+            LastUnhandledPmMode = 0;
+            UnhandledModCount = 0;
+            UnhandledCondCount = 0;
+        }
+
+        public SvpSnapshot GetSnapshot()
+        {
+            SvpSnapshot s = new SvpSnapshot();
+            s.Active = Active;
+            s.Pc = _pc & 0xFFFFu;
+            s.LastPcWord = _lastPcWord;
+            s.LastOp = _lastOp;
+            s.EmuStatus = _emuStatus;
+            s.Gr = (uint[])_gr.Clone();
+            s.Ptr = (byte[])_ptr.Clone();
+            s.Stack = (ushort[])_stack.Clone();
+            s.PmacRead = new uint[6];
+            s.PmacWrite = new uint[6];
+            for (int i = 0; i < 6; i++)
+            {
+                s.PmacRead[i] = _pmac[0, i];
+                s.PmacWrite[i] = _pmac[1, i];
+            }
+            s.Sync30FE02 = Dram[0xFE02 >> 1];
+            s.Sync30FE06 = Dram[0xFE06 >> 1];
+            s.Sync30FE08 = Dram[0xFE08 >> 1];
+            s.CyclesLastFrame = CyclesLastFrame;
+            s.UnhandledOpCount = UnhandledOpCount;
+            s.LastUnhandledOp = LastUnhandledOp;
+            s.UnhandledPmModeCount = UnhandledPmModeCount;
+            s.LastUnhandledPmMode = LastUnhandledPmMode;
+            s.UnhandledModCount = UnhandledModCount;
+            s.UnhandledCondCount = UnhandledCondCount;
+            return s;
+        }
+
+        public ushort[] GetDramWords(int wordOffset, int count)
+        {
+            if (count <= 0) return new ushort[0];
+            ushort[] res = new ushort[count];
+            for (int i = 0; i < count; i++)
+            {
+                res[i] = Dram[(wordOffset + i) & 0xFFFF];
+            }
+            return res;
+        }
+
+        public ushort[] GetIramWords(int wordOffset, int count)
+        {
+            if (count <= 0) return new ushort[0];
+            ushort[] res = new ushort[count];
+            for (int i = 0; i < count; i++)
+            {
+                res[i] = IramRom[(wordOffset + i) & 0x3FF];
+            }
+            return res;
+        }
+
+        public ushort[] GetInternalRamWords()
+        {
+            return (ushort[])_ram.Clone();
+        }
+
+        public uint[] RenderDramPreview(int mode, int wordOffset, int widthTiles, int heightTiles, ushort[] cram, int palRow, out int outW, out int outH)
+        {
+            if (widthTiles < 1) widthTiles = 1;
+            if (heightTiles < 1) heightTiles = 1;
+            outW = widthTiles * 8;
+            outH = heightTiles * 8;
+            uint[] pixels = new uint[outW * outH];
+
+            uint[] pal = new uint[16];
+            bool useGray = (palRow < 0 || cram == null || cram.Length < 64);
+            if (!useGray)
+            {
+                int pBase = (palRow & 3) * 16;
+                for (int i = 0; i < 16; i++)
+                {
+                    ushort c = cram[pBase + i];
+                    int r = ((c >> 1) & 7) * 255 / 7;
+                    int g = ((c >> 5) & 7) * 255 / 7;
+                    int b = ((c >> 9) & 7) * 255 / 7;
+                    pal[i] = 0xFF000000u | ((uint)r << 16) | ((uint)g << 8) | (uint)b;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < 16; i++)
+                {
+                    int v = i * 17;
+                    pal[i] = 0xFF000000u | ((uint)v << 16) | ((uint)v << 8) | (uint)v;
+                }
+            }
+
+            uint baseByteAddr = (uint)((wordOffset & 0xFFFF) << 1);
+            int totalTiles = widthTiles * heightTiles;
+            for (int t = 0; t < totalTiles; t++)
+            {
+                int tx = t % widthTiles;
+                int ty = t / widthTiles;
+                uint tileByteAddr = baseByteAddr + (uint)(t * 32);
+
+                for (int py = 0; py < 8; py++)
+                {
+                    uint rowAddr = tileByteAddr + (uint)(py * 4);
+                    ushort w0, w1;
+                    if (mode == 1)
+                    {
+                        w0 = ReadCell1_16(rowAddr);
+                        w1 = ReadCell1_16(rowAddr + 2u);
+                    }
+                    else if (mode == 2)
+                    {
+                        w0 = ReadCell2_16(rowAddr);
+                        w1 = ReadCell2_16(rowAddr + 2u);
+                    }
+                    else
+                    {
+                        w0 = Dram[(rowAddr >> 1) & 0xFFFF];
+                        w1 = Dram[((rowAddr + 2u) >> 1) & 0xFFFF];
+                    }
+
+                    int dy = ty * 8 + py;
+                    int rowOff = dy * outW + tx * 8;
+                    pixels[rowOff + 0] = pal[(w0 >> 12) & 0xF];
+                    pixels[rowOff + 1] = pal[(w0 >> 8) & 0xF];
+                    pixels[rowOff + 2] = pal[(w0 >> 4) & 0xF];
+                    pixels[rowOff + 3] = pal[w0 & 0xF];
+                    pixels[rowOff + 4] = pal[(w1 >> 12) & 0xF];
+                    pixels[rowOff + 5] = pal[(w1 >> 8) & 0xF];
+                    pixels[rowOff + 6] = pal[(w1 >> 4) & 0xF];
+                    pixels[rowOff + 7] = pal[w1 & 0xF];
+                }
+            }
+            return pixels;
+        }
+
+        private static readonly string[] GrNames = new string[]
+        {
+            "-", "X", "Y", "A", "ST", "STACK", "PC", "P",
+            "PM0", "PM1", "PM2", "XST", "PM4", "GR13", "PMC", "AL"
+        };
+
+        private static string CondName(int op)
+        {
+            switch (op & 0xF0)
+            {
+                case 0x00: return "";
+                case 0x50: return (((op & 0x100) != 0) ? "z " : "nz ");
+                case 0x70: return (((op & 0x100) != 0) ? "m " : "p ");
+                default: return string.Format("c{0:X2} ", op & 0x1F0);
+            }
+        }
+
+        private static string AluName(int group)
+        {
+            switch (group)
+            {
+                case 0x10: return "sub";
+                case 0x30: return "cmp";
+                case 0x40: return "add";
+                case 0x50: return "and";
+                case 0x60: return "or";
+                case 0x70: return "eor";
+                default: return "alu";
+            }
+        }
+
+        private static string PtrName(int ri, int isj2, int modi3)
+        {
+            int t = ri | isj2 | modi3;
+            int bank = ((t & 4) != 0) ? 4 : 0;
+            int reg3 = t & 3;
+            int mod = (t >> 3) & 3;
+            if (reg3 == 3)
+            {
+                return string.Format("({0:X})", bank + mod);
+            }
+            string s = "r" + (bank + reg3);
+            if (mod == 1) return "(" + s + "+!)";
+            if (mod == 2) return "(" + s + "-)";
+            if (mod == 3) return "(" + s + "+)";
+            return "(" + s + ")";
+        }
+
+        public static string DisassembleOp(ushort op, ushort nextWord, out int wordsConsumed)
+        {
+            wordsConsumed = 1;
+            int major = op >> 9;
+            switch (major)
+            {
+                case 0x00:
+                    if (op == 0) return "nop";
+                    return string.Format("ld {0}, {1}", GrNames[(op >> 4) & 0xF], GrNames[op & 0xF]);
+                case 0x01:
+                    return string.Format("ld {0}, {1}", GrNames[(op >> 4) & 0xF], PtrName(op & 3, (op >> 6) & 4, (op << 1) & 0x18));
+                case 0x02:
+                    return string.Format("ld {0}, {1}", PtrName(op & 3, (op >> 6) & 4, (op << 1) & 0x18), GrNames[(op >> 4) & 0xF]);
+                case 0x03:
+                    return string.Format("ld A, ({0:X3})", op & 0x1FF);
+                case 0x04:
+                    wordsConsumed = 2;
+                    return string.Format("ldi {0}, #{1:X4}", GrNames[(op >> 4) & 0xF], nextWord);
+                case 0x05:
+                    return string.Format("ld {0}, ({1})", GrNames[(op >> 4) & 0xF], PtrName(op & 3, (op >> 6) & 4, (op << 1) & 0x18));
+                case 0x06:
+                    wordsConsumed = 2;
+                    return string.Format("ldi {0}, #{1:X4}", PtrName(op & 3, (op >> 6) & 4, (op << 1) & 0x18), nextWord);
+                case 0x07:
+                    return string.Format("ld ({0:X3}), A", op & 0x1FF);
+                case 0x09:
+                    return string.Format("ld {0}, r{1}", GrNames[(op >> 4) & 0xF], (op & 3) | ((op >> 6) & 4));
+                case 0x0A:
+                    return string.Format("ld r{0}, {1}", (op & 3) | ((op >> 6) & 4), GrNames[(op >> 4) & 0xF]);
+                case 0x0C:
+                case 0x0D:
+                case 0x0E:
+                case 0x0F:
+                    return string.Format("ldi r{0}, #{1:X2}", (op >> 8) & 7, op & 0xFF);
+                case 0x24:
+                    wordsConsumed = 2;
+                    return string.Format("call {0}{1:X4}", CondName(op), nextWord);
+                case 0x25:
+                    return string.Format("ld {0}, (A)", GrNames[(op >> 4) & 0xF]);
+                case 0x26:
+                    wordsConsumed = 2;
+                    return string.Format("bra {0}{1:X4}", CondName(op), nextWord);
+                case 0x48:
+                    {
+                        string m;
+                        switch (op & 7)
+                        {
+                            case 2: m = "shr"; break;
+                            case 3: m = "shl"; break;
+                            case 6: m = "neg"; break;
+                            case 7: m = "abs"; break;
+                            default: m = "mod" + (op & 7); break;
+                        }
+                        return string.Format("mod {0}{1}", CondName(op), m);
+                    }
+                case 0x1B:
+                    return string.Format("mpys {0}, {1}", PtrName((op >> 4) & 3, 4, (op >> 3) & 0x18), PtrName(op & 3, 0, (op << 1) & 0x18));
+                case 0x4B:
+                    return string.Format("mpya {0}, {1}", PtrName((op >> 4) & 3, 4, (op >> 3) & 0x18), PtrName(op & 3, 0, (op << 1) & 0x18));
+                case 0x5B:
+                    return string.Format("mld {0}, {1}", PtrName((op >> 4) & 3, 4, (op >> 3) & 0x18), PtrName(op & 3, 0, (op << 1) & 0x18));
+                case 0x10: case 0x30: case 0x40: case 0x50: case 0x60: case 0x70:
+                    return string.Format("{0} A, {1}", AluName(major), GrNames[op & 0xF]);
+                case 0x11: case 0x31: case 0x41: case 0x51: case 0x61: case 0x71:
+                    return string.Format("{0} A, {1}", AluName(major - 1), PtrName(op & 3, (op >> 6) & 4, (op << 1) & 0x18));
+                case 0x13: case 0x33: case 0x43: case 0x53: case 0x63: case 0x73:
+                    return string.Format("{0} A, ({1:X3})", AluName(major - 3), op & 0x1FF);
+                case 0x14: case 0x34: case 0x44: case 0x54: case 0x64: case 0x74:
+                    wordsConsumed = 2;
+                    return string.Format("{0} A, #{1:X4}", AluName(major - 4), nextWord);
+                case 0x15: case 0x35: case 0x45: case 0x55: case 0x65: case 0x75:
+                    return string.Format("{0} A, ({1})", AluName(major - 5), PtrName(op & 3, (op >> 6) & 4, (op << 1) & 0x18));
+                case 0x19: case 0x39: case 0x49: case 0x59: case 0x69: case 0x79:
+                    return string.Format("{0} A, r{1}", AluName(major - 9), (op & 3) | ((op >> 6) & 4));
+                case 0x1C: case 0x3C: case 0x4C: case 0x5C: case 0x6C: case 0x7C:
+                    return string.Format("{0} A, #{1:X2}", AluName(major - 12), op & 0xFF);
+                default:
+                    return string.Format("dw 0x{0:X4}", op);
+            }
+        }
+
+        public List<string> DisassembleRange(uint startWord, int count)
+        {
+            List<string> lines = new List<string>(count);
+            uint pc = startWord & 0xFFFFu;
+            for (int i = 0; i < count; i++)
+            {
+                ushort op = IramRom[pc];
+                ushort next = IramRom[(pc + 1u) & 0xFFFFu];
+                int words;
+                string mn = DisassembleOp(op, next, out words);
+                string mark = (pc == (_pc & 0xFFFFu)) ? "> " : "  ";
+                if (words == 2)
+                {
+                    lines.Add(string.Format("{0}{1:X4}: {2:X4} {3:X4}  {4}", mark, pc, op, next, mn));
+                }
+                else
+                {
+                    lines.Add(string.Format("{0}{1:X4}: {2:X4}       {3}", mark, pc, op, mn));
+                }
+                pc = (pc + (uint)words) & 0xFFFFu;
+            }
+            return lines;
         }
 
         private ushort GetGrH(int idx) { return (ushort)(_gr[idx] >> 16); }
@@ -893,6 +1222,7 @@ namespace Psmd.Core
             }
             while (--gCycles > 0 && (_emuStatus & SSP_WAIT_MASK) == 0);
 
+            _cyclesThisFrame += (cycles - gCycles);
             UpdateP();
             SetGrH(SSP_PC, (ushort)_pc);
         }

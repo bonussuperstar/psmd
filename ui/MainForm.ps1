@@ -40,6 +40,7 @@ function Start-PsmdMainForm {
     $devAudioForm = New-PsmdDevAudioForm -System $system -Config $config -OnAudioSettingsChanged $onAudioChanged
     $devVideoForm = New-PsmdDevVideoForm -System $system
     $devDebugForm = New-PsmdDevDebugForm -System $system
+    $devSvpForm   = New-PsmdDevSvpForm -System $system
 
     $form = New-Object System.Windows.Forms.Form
     $form.Text = "PSMD — Emulador Sega Mega Drive"
@@ -57,6 +58,7 @@ function Start-PsmdMainForm {
         DevAudioForm = $devAudioForm
         DevVideoForm = $devVideoForm
         DevDebugForm = $devDebugForm
+        DevSvpForm   = $devSvpForm
         FrameBmp     = New-Object System.Drawing.Bitmap(320, 224, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
         KeyLookup    = Build-PsmdKeyLookup -KeyMap $config.KeyMap
         PressedKeys  = New-Object 'System.Collections.Generic.HashSet[int]'
@@ -125,9 +127,8 @@ function Start-PsmdMainForm {
 
     $mScanlines = New-Object System.Windows.Forms.ToolStripMenuItem("Scanlines &CRT")
     $mAudioEn   = New-Object System.Windows.Forms.ToolStripMenuItem("&Àudio Activat")
-    $mVolDlg    = New-Object System.Windows.Forms.ToolStripMenuItem("&Volum Mestre i Silenci...")
     $mKeysDlg   = New-Object System.Windows.Forms.ToolStripMenuItem("Configurar &Teclat...")
-    [void]$mOpts.DropDownItems.AddRange(@($mScale, $mScanlines, (New-Object System.Windows.Forms.ToolStripSeparator), $mAudioEn, $mVolDlg, (New-Object System.Windows.Forms.ToolStripSeparator), $mKeysDlg))
+    [void]$mOpts.DropDownItems.AddRange(@($mScale, $mScanlines, (New-Object System.Windows.Forms.ToolStripSeparator), $mAudioEn, (New-Object System.Windows.Forms.ToolStripSeparator), $mKeysDlg))
     [void]$menu.Items.Add($mOpts)
 
     $mDev = New-Object System.Windows.Forms.ToolStripMenuItem("Eines &Dev")
@@ -137,18 +138,20 @@ function Start-PsmdMainForm {
     $mDevVideo.ShortcutKeys = [System.Windows.Forms.Keys]::F10
     $mDevDebug = New-Object System.Windows.Forms.ToolStripMenuItem("&Debugger 68K, Desensamblador i Memòria Hex")
     $mDevDebug.ShortcutKeys = [System.Windows.Forms.Keys]::F11
+    $mDevSvp   = New-Object System.Windows.Forms.ToolStripMenuItem("Inspector &SVP (SSP1601)")
+    $mDevSvp.ShortcutKeys = [System.Windows.Forms.Keys]::F12
     $mDevVis   = New-Object System.Windows.Forms.ToolStripMenuItem("Visualitzadors &musicals")
     $mDevVisPlaceholder = New-Object System.Windows.Forms.ToolStripMenuItem("(Carregant...)")
     $mDevVisPlaceholder.Enabled = $false
     [void]$mDevVis.DropDownItems.Add($mDevVisPlaceholder)
     $mDevAll   = New-Object System.Windows.Forms.ToolStripMenuItem("&Obrir Totes les Eines Dev")
-    [void]$mDev.DropDownItems.AddRange(@($mDevAudio, $mDevVideo, $mDevDebug, (New-Object System.Windows.Forms.ToolStripSeparator), $mDevVis, (New-Object System.Windows.Forms.ToolStripSeparator), $mDevAll))
+    [void]$mDev.DropDownItems.AddRange(@($mDevAudio, $mDevVideo, $mDevDebug, $mDevSvp, (New-Object System.Windows.Forms.ToolStripSeparator), $mDevVis, (New-Object System.Windows.Forms.ToolStripSeparator), $mDevAll))
     [void]$menu.Items.Add($mDev)
 
     $script:MainUi.SyncVolumeUi = {
         $u = $script:MainUi
         $v = [int]$u.Config.MasterVolume
-        $muted = [bool]$u.Config.AudioMuted
+        $muted = (-not [bool]$u.Config.AudioEnabled) -or [bool]$u.Config.AudioMuted
         if ($null -ne $u.StVol) {
             $u.StVol.Text = if ($muted) { "Vol: Silenci" } else { "Vol: $v%" }
         }
@@ -167,14 +170,17 @@ function Start-PsmdMainForm {
     $stFps    = New-Object System.Windows.Forms.ToolStripStatusLabel("FPS: --")
     $stRegion = New-Object System.Windows.Forms.ToolStripStatusLabel("NTSC 60Hz")
     $stAudio  = New-Object System.Windows.Forms.ToolStripStatusLabel("L/R: -- dB")
-    $volInitTxt = if ($config.AudioMuted) { "Vol: Silenci" } else { "Vol: $($config.MasterVolume)%" }
+    $volInitTxt = if ((-not $config.AudioEnabled) -or $config.AudioMuted) { "Vol: Silenci" } else { "Vol: $($config.MasterVolume)%" }
     $stVol    = New-Object System.Windows.Forms.ToolStripStatusLabel($volInitTxt)
     $stVol.IsLink = $true
     $stVol.LinkColor = [System.Drawing.Color]::FromArgb(0, 229, 255)
-    $stVol.ToolTipText = "Fes clic per ajustar el volum mestre"
+    $stVol.ToolTipText = "Fes clic per activar/silenciar àudio (o usa les tecles + / - per canviar el volum)"
     $stVol.Add_Click({
         $u = $script:MainUi
-        Show-PsmdVolumeDialog -Owner $u.Form -System $u.System -Config $u.Config
+        $u.Config.AudioEnabled = -not $u.Config.AudioEnabled
+        $u.System.AudioEnabled = [bool]$u.Config.AudioEnabled
+        if (-not $u.System.AudioEnabled) { $u.System.Audio.ResetPlayback() }
+        & $u.SyncChecks
         & $u.SyncVolumeUi
         Save-PsmdConfig -RootDir $u.RootDir -Config $u.Config
     })
@@ -478,11 +484,6 @@ function Start-PsmdMainForm {
         $u.System.AudioEnabled = [bool]$u.Config.AudioEnabled
         if (-not $u.System.AudioEnabled) { $u.System.Audio.ResetPlayback() }
         & $u.SyncChecks
-        Save-PsmdConfig -RootDir $u.RootDir -Config $u.Config
-    })
-    $mVolDlg.Add_Click({
-        $u = $script:MainUi
-        Show-PsmdVolumeDialog -Owner $u.Form -System $u.System -Config $u.Config
         & $u.SyncVolumeUi
         Save-PsmdConfig -RootDir $u.RootDir -Config $u.Config
     })
@@ -497,10 +498,12 @@ function Start-PsmdMainForm {
     $script:MainUi.ShowDevAudio = { $u = $script:MainUi; if (-not $u.DevAudioForm.Visible) { $u.DevAudioForm.Show() } else { $u.DevAudioForm.Activate() } }
     $script:MainUi.ShowDevVideo = { $u = $script:MainUi; if (-not $u.DevVideoForm.Visible) { $u.DevVideoForm.Show() } else { $u.DevVideoForm.Activate() }; & $u.DevVideoForm.Tag -Force }
     $script:MainUi.ShowDevDebug = { $u = $script:MainUi; if (-not $u.DevDebugForm.Visible) { $u.DevDebugForm.Show() } else { $u.DevDebugForm.Activate() }; & $u.DevDebugForm.Tag -Force }
+    $script:MainUi.ShowDevSvp   = { $u = $script:MainUi; if (-not $u.DevSvpForm.Visible) { $u.DevSvpForm.Show() } else { $u.DevSvpForm.Activate() }; & $u.DevSvpForm.Tag -Force }
 
     $mDevAudio.Add_Click({ & $script:MainUi.ShowDevAudio })
     $mDevVideo.Add_Click({ & $script:MainUi.ShowDevVideo })
     $mDevDebug.Add_Click({ & $script:MainUi.ShowDevDebug })
+    $mDevSvp.Add_Click({ & $script:MainUi.ShowDevSvp })
     $mDevVis.Add_DropDownOpening({
         param($menuSender, $menuArgs)
         $menuSender.DropDownItems.Clear()
@@ -555,6 +558,7 @@ function Start-PsmdMainForm {
         & $u.ShowDevAudio
         & $u.ShowDevVideo
         & $u.ShowDevDebug
+        & $u.ShowDevSvp
     })
 
     # =========================================================================
@@ -574,6 +578,26 @@ function Start-PsmdMainForm {
     $form.Add_KeyDown({
         param($s, $e)
         $u = $script:MainUi
+        if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Add -or $e.KeyCode -eq [System.Windows.Forms.Keys]::Oemplus) {
+            $v = [Math]::Min(100, [int]$u.Config.MasterVolume + 5)
+            $u.Config.MasterVolume = $v
+            $u.Config.AudioMuted = $false
+            $u.System.Audio.MasterVolume = [float]($v / 100.0)
+            $u.System.Audio.Muted = $false
+            & $u.SyncVolumeUi
+            Save-PsmdConfig -RootDir $u.RootDir -Config $u.Config
+            $e.Handled = $true
+            return
+        }
+        if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Subtract -or $e.KeyCode -eq [System.Windows.Forms.Keys]::OemMinus) {
+            $v = [Math]::Max(0, [int]$u.Config.MasterVolume - 5)
+            $u.Config.MasterVolume = $v
+            $u.System.Audio.MasterVolume = [float]($v / 100.0)
+            & $u.SyncVolumeUi
+            Save-PsmdConfig -RootDir $u.RootDir -Config $u.Config
+            $e.Handled = $true
+            return
+        }
         [void]$u.PressedKeys.Add([int]$e.KeyCode)
         & $u.UpdatePad
     })
@@ -637,6 +661,7 @@ function Start-PsmdMainForm {
         if ($u.DevAudioForm.Visible) { & $u.DevAudioForm.Tag }
         if ($u.DevVideoForm.Visible -and $didUpdate) { & $u.DevVideoForm.Tag }
         if ($u.DevDebugForm.Visible) { & $u.DevDebugForm.Tag }
+        if ($u.DevSvpForm.Visible) { & $u.DevSvpForm.Tag }
 
         if (($now - $u.FpsTimer) -ge 0.25) {
             $elapsed = $now - $u.FpsTimer
@@ -673,6 +698,7 @@ function Start-PsmdMainForm {
         $u.DevAudioForm.Dispose()
         $u.DevVideoForm.Dispose()
         $u.DevDebugForm.Dispose()
+        $u.DevSvpForm.Dispose()
         if ($null -ne $u.FrameBmp) { $u.FrameBmp.Dispose() }
         $u.System.Dispose()
     })

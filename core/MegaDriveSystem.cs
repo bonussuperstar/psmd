@@ -42,6 +42,7 @@ namespace Psmd.Core
         public volatile bool RomLoaded = false;
         public volatile bool Paused = false;
         public volatile bool AudioEnabled = true;
+        public volatile int SvpCyclesPerScanline = 800;
 
         public readonly HashSet<uint> Breakpoints = new HashSet<uint>();
         public bool HitBreakpoint { get; private set; }
@@ -402,7 +403,10 @@ namespace Psmd.Core
                 _scanlineCycleAcc -= CyclesPerScanline;
                 if (Bus.Svp.Active)
                 {
-                    Bus.Svp.Run(800);
+                    int svpCyc = SvpCyclesPerScanline;
+                    if (svpCyc < 100) svpCyc = 100;
+                    else if (svpCyc > 4000) svpCyc = 4000;
+                    Bus.Svp.Run(svpCyc);
                 }
                 _vIntTriggeredThisLine = false;
                 _hIntTriggeredThisLine = false;
@@ -412,6 +416,7 @@ namespace Psmd.Core
 
             _currentScanline = 0;
             FrameCount++;
+            if (Bus.Svp.Active) Bus.Svp.EndFrame();
             Bus.Pad1.TickFrame();
             Bus.Pad2.TickFrame();
             Vdp.BeginFrame();
@@ -584,6 +589,15 @@ namespace Psmd.Core
             PsgChannelStatus[] arr = new PsgChannelStatus[4];
             for (int i = 0; i < 4; i++) arr[i] = Psg.GetChannelStatus(i);
             return arr;
+        }
+
+        public Bitmap RenderSvpDramBitmap(int mode, int wordOffset, int widthTiles, int heightTiles, int palRow)
+        {
+            int w, h;
+            uint[] pix = Bus.Svp.RenderDramPreview(mode, wordOffset, widthTiles, heightTiles, Vdp.Cram, palRow, out w, out h);
+            Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            CopyArgbArrayToBitmap(pix, w, h, bmp);
+            return bmp;
         }
 
         public Cpu68kSnapshot GetCpu68kSnapshot()

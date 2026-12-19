@@ -34,6 +34,7 @@ Import-PsmdCore -RootDir $rootDir -ForceRecompile:$Recompile
 . (Join-Path $rootDir 'ui\DevAudioForm.ps1')
 . (Join-Path $rootDir 'ui\DevVideoForm.ps1')
 . (Join-Path $rootDir 'ui\DevDebugForm.ps1')
+. (Join-Path $rootDir 'ui\DevSvpForm.ps1')
 . (Join-Path $rootDir 'ui\MainForm.ps1')
 
 Start-PsmdMainForm -RootDir $rootDir -InitialRomPath $RomPath
