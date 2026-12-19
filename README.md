@@ -1,5 +1,13 @@
 # PSMD - Emulador de Sega Mega Drive / Genesis
 
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)
+![PowerShell](https://img.shields.io/badge/PowerShell-5.1-5391FE?style=flat-square&logo=powershell&logoColor=white)
+![C#](https://img.shields.io/badge/C%23-.NET%20Framework%204.8-512BD4?style=flat-square&logo=dotnet&logoColor=white)
+![Direct3D 9](https://img.shields.io/badge/Visualizers-Direct3D%209-76B900?style=flat-square)
+![Audio](https://img.shields.io/badge/Audio-YM2612%20%2B%20SN76489-FF3EB5?style=flat-square)
+![SVP](https://img.shields.io/badge/Coprocessor-SVP%20%2F%20SSP1601-00E5FF?style=flat-square)
+![Built with Gemini](https://img.shields.io/badge/Built%20with-Gemini-8E75B2?style=flat-square&logo=googlegemini&logoColor=white)
+
 Emulador modular de **Sega Mega Drive / Genesis** escrit en **C#** (nucli d'emulació compilat automàticament amb .NET Framework 4.8) i **PowerShell / WinForms** (interfície gràfica, opcions i eines de desenvolupament).
 
 Inclou suport per a **YM2612 + SN76489 PSG**, **VDP**, **SVP** (*Virtua Racing*), càrrega de ROMs comprimides en `.zip`, eines integrades d'inspecció i un sistema desacoplat de **visualitzadors musicals externs via Named Pipe** en Direct3D 9.
@@ -110,4 +118,4 @@ psmd/
 
 ## Nota legal
 
-Aquest repositori no inclou ni distribueix ROMs comercials. Els directoris `roms/`, `bin/`, `dist/` i fitxers com `config.json`, `rom.md` o `*.bin/*.gen/*.smd/*.zip` estan exclosos al `.gitignore`.
+Aquest repositori no inclou ni distribueix ROMs comercials.
