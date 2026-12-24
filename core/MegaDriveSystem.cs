@@ -321,13 +321,7 @@ namespace Psmd.Core
                     // Active display portion vs HBlank
                     if (_scanlineCycleAcc >= 380.0 && !_hIntTriggeredThisLine)
                     {
-                        _hIntTriggeredThisLine = true;
-                        Vdp.EndScanline(l);
-                        if (Vdp.HIntPending)
-                        {
-                            Vdp.HIntPending = false;
-                            Cpu68k.InterruptLevel = 4;
-                        }
+                        TriggerEndScanline(l);
                     }
 
                     Vdp.SetScanlineProgress(_scanlineCycleAcc / CyclesPerScanline);
@@ -400,6 +394,11 @@ namespace Psmd.Core
                     }
                 }
 
+                if (!_hIntTriggeredThisLine)
+                {
+                    TriggerEndScanline(l);
+                }
+
                 _scanlineCycleAcc -= CyclesPerScanline;
                 if (Bus.Svp.Active)
                 {
@@ -421,6 +420,17 @@ namespace Psmd.Core
             Bus.Pad2.TickFrame();
             Vdp.BeginFrame();
             MusicVisPipe.PublishFrame(Ym, Psg, Audio, Vdp.IsPal, RomLoaded, Paused);
+        }
+
+        private void TriggerEndScanline(int line)
+        {
+            _hIntTriggeredThisLine = true;
+            Vdp.EndScanline(line);
+            if (Vdp.HIntPending)
+            {
+                Vdp.HIntPending = false;
+                Cpu68k.InterruptLevel = 4;
+            }
         }
 
         public void StepInstruction()

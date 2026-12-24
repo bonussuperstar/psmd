@@ -11,6 +11,7 @@ dist/
 roms/
 /rom.md
 /old_rom.md
+/old2_rom.md
 *.bin
 *.gen
 *.smd
